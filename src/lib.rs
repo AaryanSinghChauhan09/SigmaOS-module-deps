@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! SigmaOS-module-deps: module deps component model.
 //!
 //! Real implementation: depss, events, validation, deterministic storage.
