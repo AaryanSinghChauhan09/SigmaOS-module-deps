@@ -46,6 +46,9 @@ impl fmt::Display for ModuleDepsError {
 
 impl std::error::Error for ModuleDepsError {}
 
+pub mod depfile;
+pub use depfile::{AliasFile, BuiltinFile, DepFile, DepFileError, ModulesDir, SoftdepFile};
+
 pub struct ModuleDeps {
     pub name: String,
     depss: BTreeMap<String, Deps>,

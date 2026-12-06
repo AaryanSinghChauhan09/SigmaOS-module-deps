@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use module_deps::{Deps, Event, ModuleDeps};
+use module_deps::{depfile::ModulesDir, Deps, Event, ModuleDeps};
 
 fn fail(msg: impl std::fmt::Display) -> ExitCode {
     eprintln!("sigmaos-module-deps: {msg}");
@@ -30,7 +30,11 @@ fn usage() -> ! {
          \x20 deps list\n\
          \x20 event add <id> <subject> [detail] [timestamp]\n\
          \x20 event list\n\
-         \x20 stats"
+         \x20 stats\n\
+         \x20 mod resolve <modules-dir> <name>...   deps-first load order\n\
+         \x20 mod show <modules-dir> <module>        direct deps\n\
+         \x20 mod alias <modules-dir> <alias>        alias lookup\n\
+         \x20 mod builtin <modules-dir> <module>     is builtin?"
     );
     std::process::exit(2);
 }
@@ -81,6 +85,11 @@ fn main() -> ExitCode {
         Ok(v) => v,
         Err(code) => return code,
     };
+    // Kernel module metadata commands operate on /lib/modules/<kver>
+    // directly and don't touch the deps store.
+    if rest.first().map(String::as_str) == Some("mod") {
+        return mod_cmd(&rest[1..]);
+    }
     let mut store = match ModuleDeps::load_from(&path) {
         Ok(s) => s,
         Err(e) => return fail(format!("cannot load {}: {e}", path.display())),
@@ -161,4 +170,85 @@ fn main() -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+/// `mod` subcommands over a `/lib/modules/<kver>` directory.
+fn mod_cmd(args: &[String]) -> ExitCode {
+    let load = |dir: &str| -> Result<ModulesDir, ExitCode> {
+        ModulesDir::load(std::path::Path::new(dir)).map_err(|e| fail(e.to_string()))
+    };
+    match args.split_first() {
+        Some((cmd, rest)) => match cmd.as_str() {
+            "resolve" => {
+                let (dir, names) = match rest.split_first() {
+                    Some((d, n)) if !n.is_empty() => (d.as_str(), n),
+                    _ => usage(),
+                };
+                match load(dir)
+                    .and_then(|md| md.resolve_names(names).map_err(|e| fail(e.to_string())))
+                {
+                    Ok(order) => {
+                        for m in order {
+                            println!("{m}");
+                        }
+                        ExitCode::SUCCESS
+                    }
+                    Err(c) => c,
+                }
+            }
+            "show" => {
+                let (dir, module) = match (rest.first(), rest.get(1)) {
+                    (Some(d), Some(m)) if rest.len() == 2 => (d.as_str(), m.as_str()),
+                    _ => usage(),
+                };
+                match load(dir) {
+                    Ok(md) => match md.resolve_name(module) {
+                        Ok(path) => {
+                            for d in md.dep.dependencies(&path) {
+                                println!("{d}");
+                            }
+                            ExitCode::SUCCESS
+                        }
+                        Err(e) => fail(e.to_string()),
+                    },
+                    Err(c) => c,
+                }
+            }
+            "alias" => {
+                let (dir, alias) = match (rest.first(), rest.get(1)) {
+                    (Some(d), Some(a)) if rest.len() == 2 => (d.as_str(), a.as_str()),
+                    _ => usage(),
+                };
+                match load(dir) {
+                    Ok(md) => match md.alias.lookup(alias) {
+                        Some(p) => {
+                            println!("{p}");
+                            ExitCode::SUCCESS
+                        }
+                        None => fail(format!("no alias {alias:?}")),
+                    },
+                    Err(c) => c,
+                }
+            }
+            "builtin" => {
+                let (dir, module) = match (rest.first(), rest.get(1)) {
+                    (Some(d), Some(m)) if rest.len() == 2 => (d.as_str(), m.as_str()),
+                    _ => usage(),
+                };
+                match load(dir) {
+                    Ok(md) => {
+                        if md.builtin.contains(module) {
+                            println!("{module}: builtin");
+                        } else {
+                            println!("{module}: not builtin");
+                        }
+                        ExitCode::SUCCESS
+                    }
+                    Err(c) => c,
+                }
+            }
+            _ => usage(),
+        },
+        None => usage(),
+    }
 }
