@@ -323,13 +323,15 @@ impl ModulesDir {
         })
     }
 
-    /// Resolve a user-supplied name (module path, basename, or alias)
-    /// to a dep-file path, then order the full closure deps-first.
+    /// Resolve user-supplied names to dep-file paths, then order the
+    /// full closure deps-first. Names that match nothing are kept
+    /// verbatim so callers can report them as missing rather than
+    /// aborting the whole resolution.
     pub fn resolve_names(&self, names: &[String]) -> Result<Vec<String>, DepFileError> {
         let resolved: Vec<String> = names
             .iter()
-            .map(|n| self.resolve_name(n))
-            .collect::<Result<_, _>>()?;
+            .map(|n| self.resolve_name(n).unwrap_or_else(|_| n.clone()))
+            .collect();
         self.dep.resolve(&resolved)
     }
 
