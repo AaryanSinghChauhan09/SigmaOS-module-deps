@@ -105,6 +105,11 @@ impl DepFile {
         self.deps.is_empty()
     }
 
+    /// Iterate recorded module paths.
+    pub fn modules(&self) -> impl Iterator<Item = &str> {
+        self.deps.keys().map(String::as_str)
+    }
+
     /// Topologically order `names` so every dependency precedes its
     /// dependents — the order `modprobe` must insert modules in.
     /// Unknown names are an error unless they have no entry, in which
@@ -297,6 +302,11 @@ impl BuiltinFile {
 
     pub fn is_empty(&self) -> bool {
         self.set.is_empty()
+    }
+
+    /// Iterate builtin module paths.
+    pub fn modules(&self) -> impl Iterator<Item = &str> {
+        self.set.iter().map(String::as_str)
     }
 }
 

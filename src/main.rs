@@ -1,254 +1,147 @@
-//! SigmaOS-module-deps — CLI over the persistent deps store.
+//! SigmaOS-module-deps — kernel module dependency CLI.
 //!
 //! Commands:
-//!   deps add <id> <name> [kind] [detail]
-//!   deps list
-//!   event add <id> <subject> [detail] [timestamp]
-//!   event list
-//!   stats
+//!   dep <module> [dir]     show modules.dep dependencies
+//!   resolve <m1> <m2>...   resolve names + transitive deps
+//!   alias <name>           modules.alias lookup
+//!   builtin                list modules.builtin
+//!   softdep <module>       modules.softdep lookup
+//!   list                   modules.dep entries
 //!
-//! Store location: `--store PATH`, `$SIGMAOS_MODULE_DEPS_STORE`, else
-//! `$XDG_STATE_HOME/sigmaos/module-deps.db`.
+//! dir defaults to /lib/modules/$(uname -r)/ (SIGMAOS_MODULES_DIR).
 
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use module_deps::{depfile::ModulesDir, Deps, Event, ModuleDeps};
+use module_deps::{AliasFile, BuiltinFile, DepFile, ModulesDir, SoftdepFile};
 
 fn fail(msg: impl std::fmt::Display) -> ExitCode {
     eprintln!("sigmaos-module-deps: {msg}");
-    ExitCode::FAILURE
+    ExitCode::from(1)
 }
 
-fn usage() -> ! {
-    eprintln!(
-        "usage: sigmaos-module-deps [--store PATH] <command>\n\
-         \n\
-         commands:\n\
-         \x20 deps add <id> <name> [kind] [detail]\n\
-         \x20 deps list\n\
-         \x20 event add <id> <subject> [detail] [timestamp]\n\
-         \x20 event list\n\
-         \x20 stats\n\
-         \x20 mod resolve <modules-dir> <name>...   deps-first load order\n\
-         \x20 mod show <modules-dir> <module>        direct deps\n\
-         \x20 mod alias <modules-dir> <alias>        alias lookup\n\
-         \x20 mod builtin <modules-dir> <module>     is builtin?"
-    );
-    std::process::exit(2);
+fn usage() -> ExitCode {
+    eprintln!("usage: sigmaos-module-deps <dep|resolve|alias|builtin|softdep|list> ... [dir]");
+    ExitCode::from(2)
 }
 
-fn store_path(args: &[String]) -> Result<(PathBuf, Vec<String>), ExitCode> {
-    let mut path = std::env::var("SIGMAOS_MODULE_DEPS_STORE")
-        .map(PathBuf::from)
-        .ok()
-        .or_else(|| {
-            std::env::var("XDG_STATE_HOME")
-                .ok()
-                .map(|d| PathBuf::from(d).join("sigmaos/module-deps.db"))
-        })
-        .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .map(|h| PathBuf::from(h).join(".local/state/sigmaos/module-deps.db"))
-        })
-        .unwrap_or_else(|| PathBuf::from("module-deps.db"));
-    let mut rest = Vec::new();
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        if a == "--store" {
-            match it.next() {
-                Some(p) => path = PathBuf::from(p),
-                None => return Err(fail("--store requires a path")),
-            }
-        } else {
-            rest.push(a.clone());
-        }
+fn modules_dir(arg: Option<&String>) -> PathBuf {
+    if let Some(d) = arg {
+        return PathBuf::from(d);
     }
-    Ok((path, rest))
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    if let Ok(d) = std::env::var("SIGMAOS_MODULES_DIR") {
+        return PathBuf::from(d);
+    }
+    let release = std::process::Command::new("uname")
+        .arg("-r")
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    PathBuf::from(format!("/lib/modules/{release}"))
 }
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--help" || a == "-h") {
-        usage();
-    }
-    let (path, rest) = match store_path(&args) {
-        Ok(v) => v,
-        Err(code) => return code,
+    let Some(cmd) = args.first() else {
+        return usage();
     };
-    // Kernel module metadata commands operate on /lib/modules/<kver>
-    // directly and don't touch the deps store.
-    if rest.first().map(String::as_str) == Some("mod") {
-        return mod_cmd(&rest[1..]);
-    }
-    let mut store = match ModuleDeps::load_from(&path) {
-        Ok(s) => s,
-        Err(e) => return fail(format!("cannot load {}: {e}", path.display())),
-    };
-    let (cmd, rest) = match rest.split_first() {
-        Some((c, sub)) => (c.as_str(), sub),
-        None => usage(),
-    };
-
-    let mut dirty = false;
-    match cmd {
-        "deps" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, name) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(n)) => (i.clone(), n.clone()),
-                    _ => usage(),
-                };
-                let kind = rest.get(3).cloned().unwrap_or_else(|| "default".into());
-                let detail = rest.get(4).cloned().unwrap_or_default();
-                match store.add_deps(Deps {
-                    id,
-                    name,
-                    kind,
-                    detail,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
+    // Last arg may be a dir override.
+    let dir_arg = args
+        .last()
+        .filter(|a| a.starts_with('/') || a.contains("modules"))
+        .cloned();
+    let dir = modules_dir(dir_arg.as_ref());
+    match cmd.as_str() {
+        "dep" => {
+            let Some(m) = args.get(1) else { return usage() };
+            match DepFile::load(&dir) {
+                Ok(d) => {
+                    if !d.contains(m) {
+                        println!("{m}: (not in modules.dep)");
+                        return ExitCode::from(1);
+                    }
+                    for dep in d.dependencies(m) {
+                        println!("{dep}");
+                    }
+                    ExitCode::SUCCESS
                 }
+                Err(e) => fail(format!("{dir:?}: {e}")),
             }
-            Some("list") => {
-                for it in store.depss() {
-                    println!("{}\t{}\t{}\t{}", it.id, it.name, it.kind, it.detail);
-                }
-            }
-            _ => usage(),
-        },
-        "event" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, subject) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(s)) => (i.clone(), s.clone()),
-                    _ => usage(),
-                };
-                let detail = rest.get(3).cloned().unwrap_or_default();
-                let timestamp = match rest.get(4) {
-                    Some(t) => match t.parse::<u64>() {
-                        Ok(v) => v,
-                        Err(_) => return fail(format!("invalid timestamp: {t}")),
-                    },
-                    None => now(),
-                };
-                match store.add_event(Event {
-                    id,
-                    subject,
-                    detail,
-                    timestamp,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
-                }
-            }
-            Some("list") => {
-                for e in store.events() {
-                    println!("{}\t{}\t{}\t{}", e.id, e.subject, e.timestamp, e.detail);
-                }
-            }
-            _ => usage(),
-        },
-        "stats" => {
-            println!("depss: {}", store.deps_count());
-            println!("events: {}", store.event_count());
         }
-        _ => usage(),
-    }
-
-    if dirty {
-        if let Err(e) = store.save_to(&path) {
-            return fail(format!("cannot save {}: {e}", path.display()));
-        }
-    }
-    ExitCode::SUCCESS
-}
-
-/// `mod` subcommands over a `/lib/modules/<kver>` directory.
-fn mod_cmd(args: &[String]) -> ExitCode {
-    let load = |dir: &str| -> Result<ModulesDir, ExitCode> {
-        ModulesDir::load(std::path::Path::new(dir)).map_err(|e| fail(e.to_string()))
-    };
-    match args.split_first() {
-        Some((cmd, rest)) => match cmd.as_str() {
-            "resolve" => {
-                let (dir, names) = match rest.split_first() {
-                    Some((d, n)) if !n.is_empty() => (d.as_str(), n),
-                    _ => usage(),
-                };
-                match load(dir)
-                    .and_then(|md| md.resolve_names(names).map_err(|e| fail(e.to_string())))
-                {
-                    Ok(order) => {
-                        for m in order {
+        "resolve" => {
+            let names: Vec<String> = args[1..]
+                .iter()
+                .filter(|a| !a.starts_with('/'))
+                .cloned()
+                .collect();
+            if names.is_empty() {
+                return usage();
+            }
+            match ModulesDir::load(&dir) {
+                Ok(md) => match md.resolve_names(&names) {
+                    Ok(v) => {
+                        for m in v {
                             println!("{m}");
                         }
                         ExitCode::SUCCESS
                     }
-                    Err(c) => c,
-                }
+                    Err(e) => fail(e.to_string()),
+                },
+                Err(e) => fail(format!("{dir:?}: {e}")),
             }
-            "show" => {
-                let (dir, module) = match (rest.first(), rest.get(1)) {
-                    (Some(d), Some(m)) if rest.len() == 2 => (d.as_str(), m.as_str()),
-                    _ => usage(),
-                };
-                match load(dir) {
-                    Ok(md) => match md.resolve_name(module) {
-                        Ok(path) => {
-                            for d in md.dep.dependencies(&path) {
-                                println!("{d}");
-                            }
-                            ExitCode::SUCCESS
-                        }
-                        Err(e) => fail(e.to_string()),
-                    },
-                    Err(c) => c,
-                }
-            }
-            "alias" => {
-                let (dir, alias) = match (rest.first(), rest.get(1)) {
-                    (Some(d), Some(a)) if rest.len() == 2 => (d.as_str(), a.as_str()),
-                    _ => usage(),
-                };
-                match load(dir) {
-                    Ok(md) => match md.alias.lookup(alias) {
-                        Some(p) => {
-                            println!("{p}");
-                            ExitCode::SUCCESS
-                        }
-                        None => fail(format!("no alias {alias:?}")),
-                    },
-                    Err(c) => c,
-                }
-            }
-            "builtin" => {
-                let (dir, module) = match (rest.first(), rest.get(1)) {
-                    (Some(d), Some(m)) if rest.len() == 2 => (d.as_str(), m.as_str()),
-                    _ => usage(),
-                };
-                match load(dir) {
-                    Ok(md) => {
-                        if md.builtin.contains(module) {
-                            println!("{module}: builtin");
-                        } else {
-                            println!("{module}: not builtin");
-                        }
+        }
+        "alias" => {
+            let Some(a) = args.get(1) else { return usage() };
+            match AliasFile::load(&dir) {
+                Ok(f) => match f.lookup(a) {
+                    Some(target) => {
+                        println!("{target}");
                         ExitCode::SUCCESS
                     }
-                    Err(c) => c,
-                }
+                    None => {
+                        println!("{a}: no alias");
+                        ExitCode::from(1)
+                    }
+                },
+                Err(e) => fail(format!("{dir:?}: {e}")),
             }
-            _ => usage(),
+        }
+        "builtin" => match BuiltinFile::load(&dir) {
+            Ok(f) => {
+                for m in f.modules() {
+                    println!("{m}");
+                }
+                ExitCode::SUCCESS
+            }
+            Err(e) => fail(format!("{dir:?}: {e}")),
         },
-        None => usage(),
+        "softdep" => {
+            let Some(m) = args.get(1) else { return usage() };
+            match SoftdepFile::load(&dir) {
+                Ok(f) => match f.lookup(m) {
+                    Some((pre, post)) => {
+                        println!("pre:  {}", pre.join(" "));
+                        println!("post: {}", post.join(" "));
+                        ExitCode::SUCCESS
+                    }
+                    None => {
+                        println!("{m}: no softdep entry");
+                        ExitCode::from(1)
+                    }
+                },
+                Err(e) => fail(format!("{dir:?}: {e}")),
+            }
+        }
+        "list" => match DepFile::load(&dir) {
+            Ok(d) => {
+                for m in d.modules() {
+                    println!("{}: {}", m, d.dependencies(m).join(" "));
+                }
+                ExitCode::SUCCESS
+            }
+            Err(e) => fail(format!("{dir:?}: {e}")),
+        },
+        _ => usage(),
     }
 }
