@@ -3,7 +3,7 @@ name = "SigmaOS-module-deps"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "SigmaOS module-deps component - kernel_subsystem"
+description = "SigmaOS module-deps component - backend dispatch"
 
 [lib]
 name = "module_deps"

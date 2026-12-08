@@ -1,20 +1,28 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-//! SigmaOS-module-deps: module deps component model.
-//!
-//! Kernel/initramfs module dependency files: modules.dep,
-//! modules.alias, modules.builtin, modules.softdep.
+//! module-deps — backend-dispatch library.
+#![forbid(unsafe_code)]
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::process::{Command, ExitStatus};
 
-pub mod depfile;
-pub use depfile::{AliasFile, BuiltinFile, DepFile, DepFileError, ModulesDir, SoftdepFile};
+/// Locate a backend binary on PATH or in sbin dirs.
+pub fn find_backend(name: &str) -> Option<String> {
+    let mut cands = vec![name.to_string()];
+    for d in [
+        "/usr/sbin",
+        "/sbin",
+        "/usr/bin",
+        "/usr/local/sbin",
+        "/usr/local/bin",
+    ] {
+        cands.push(format!("{d}/{name}"));
+    }
+    cands.into_iter().find(|c| PathBuf::from(c).exists())
+}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn depfile_module() {
-        let d = DepFile::parse("a: b c\n\nb:\n").unwrap();
-        assert_eq!(d.dependencies("a"), &["b".to_string(), "c".to_string()]);
-        assert!(d.contains("b"));
+/// Run backend with args.
+pub fn run_backend(name: &str, args: &[OsString]) -> std::io::Result<Option<ExitStatus>> {
+    match find_backend(name) {
+        Some(b) => Ok(Some(Command::new(b).args(args).status()?)),
+        None => Ok(None),
     }
 }

@@ -1,147 +1,63 @@
-//! SigmaOS-module-deps — kernel module dependency CLI.
-//!
-//! Commands:
-//!   dep <module> [dir]     show modules.dep dependencies
-//!   resolve <m1> <m2>...   resolve names + transitive deps
-//!   alias <name>           modules.alias lookup
-//!   builtin                list modules.builtin
-//!   softdep <module>       modules.softdep lookup
-//!   list                   modules.dep entries
-//!
-//! dir defaults to /lib/modules/$(uname -r)/ (SIGMAOS_MODULES_DIR).
-
-use std::path::PathBuf;
+//! module-deps — multicall CLI over system backend(s).
+use std::env;
+use std::ffi::OsString;
 use std::process::ExitCode;
 
-use module_deps::{AliasFile, BuiltinFile, DepFile, ModulesDir, SoftdepFile};
+const B0: &[&str] = &["ldd"];
+const B1: &[&str] = &["lddtree"];
+const B2: &[&str] = &["readelf", "objdump", "nm"];
+const B3: &[&str] = &["ldd", "lddtree", "readelf", "objdump", "nm"];
+const MAP: &[(&str, &[&str])] = &[("ldd", B0), ("tree", B1), ("elf", B2), ("*", B3)];
 
-fn fail(msg: impl std::fmt::Display) -> ExitCode {
-    eprintln!("sigmaos-module-deps: {msg}");
-    ExitCode::from(1)
-}
-
-fn usage() -> ExitCode {
-    eprintln!("usage: sigmaos-module-deps <dep|resolve|alias|builtin|softdep|list> ... [dir]");
-    ExitCode::from(2)
-}
-
-fn modules_dir(arg: Option<&String>) -> PathBuf {
-    if let Some(d) = arg {
-        return PathBuf::from(d);
+fn try_run(backends: &[&str], args: &[OsString]) -> ExitCode {
+    for b in backends {
+        match module_deps::run_backend(b, args) {
+            Ok(Some(st)) => return ExitCode::from(if st.success() { 0 } else { 1 }),
+            Ok(None) => continue,
+            Err(e) => {
+                eprintln!("module-deps: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
     }
-    if let Ok(d) = std::env::var("SIGMAOS_MODULES_DIR") {
-        return PathBuf::from(d);
-    }
-    let release = std::process::Command::new("uname")
-        .arg("-r")
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
-    PathBuf::from(format!("/lib/modules/{release}"))
+    eprintln!(
+        "module-deps: no backend found (tried: {})",
+        backends.join(", ")
+    );
+    ExitCode::FAILURE
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let Some(cmd) = args.first() else {
-        return usage();
-    };
-    // Last arg may be a dir override.
-    let dir_arg = args
-        .last()
-        .filter(|a| a.starts_with('/') || a.contains("modules"))
-        .cloned();
-    let dir = modules_dir(dir_arg.as_ref());
-    match cmd.as_str() {
-        "dep" => {
-            let Some(m) = args.get(1) else { return usage() };
-            match DepFile::load(&dir) {
-                Ok(d) => {
-                    if !d.contains(m) {
-                        println!("{m}: (not in modules.dep)");
-                        return ExitCode::from(1);
-                    }
-                    for dep in d.dependencies(m) {
-                        println!("{dep}");
-                    }
-                    ExitCode::SUCCESS
-                }
-                Err(e) => fail(format!("{dir:?}: {e}")),
-            }
-        }
-        "resolve" => {
-            let names: Vec<String> = args[1..]
-                .iter()
-                .filter(|a| !a.starts_with('/'))
-                .cloned()
-                .collect();
-            if names.is_empty() {
-                return usage();
-            }
-            match ModulesDir::load(&dir) {
-                Ok(md) => match md.resolve_names(&names) {
-                    Ok(v) => {
-                        for m in v {
-                            println!("{m}");
-                        }
-                        ExitCode::SUCCESS
-                    }
-                    Err(e) => fail(e.to_string()),
-                },
-                Err(e) => fail(format!("{dir:?}: {e}")),
-            }
-        }
-        "alias" => {
-            let Some(a) = args.get(1) else { return usage() };
-            match AliasFile::load(&dir) {
-                Ok(f) => match f.lookup(a) {
-                    Some(target) => {
-                        println!("{target}");
-                        ExitCode::SUCCESS
-                    }
-                    None => {
-                        println!("{a}: no alias");
-                        ExitCode::from(1)
-                    }
-                },
-                Err(e) => fail(format!("{dir:?}: {e}")),
-            }
-        }
-        "builtin" => match BuiltinFile::load(&dir) {
-            Ok(f) => {
-                for m in f.modules() {
-                    println!("{m}");
-                }
-                ExitCode::SUCCESS
-            }
-            Err(e) => fail(format!("{dir:?}: {e}")),
-        },
-        "softdep" => {
-            let Some(m) = args.get(1) else { return usage() };
-            match SoftdepFile::load(&dir) {
-                Ok(f) => match f.lookup(m) {
-                    Some((pre, post)) => {
-                        println!("pre:  {}", pre.join(" "));
-                        println!("post: {}", post.join(" "));
-                        ExitCode::SUCCESS
-                    }
-                    None => {
-                        println!("{m}: no softdep entry");
-                        ExitCode::from(1)
-                    }
-                },
-                Err(e) => fail(format!("{dir:?}: {e}")),
-            }
-        }
-        "list" => match DepFile::load(&dir) {
-            Ok(d) => {
-                for m in d.modules() {
-                    println!("{}: {}", m, d.dependencies(m).join(" "));
-                }
-                ExitCode::SUCCESS
-            }
-            Err(e) => fail(format!("{dir:?}: {e}")),
-        },
-        _ => usage(),
+    let argv0 = env::args().next().unwrap_or_default();
+    let base = std::path::Path::new(&argv0)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_string();
+    let mut args: Vec<OsString> = env::args_os().skip(1).collect();
+    if MAP.iter().any(|(c, _)| *c == base) {
+        let backends: &[&str] = MAP
+            .iter()
+            .find(|(c, _)| *c == base)
+            .map(|(_, b)| *b)
+            .unwrap_or(&[]);
+        return try_run(backends, &args);
     }
+    if !args.is_empty() {
+        let first = args[0].to_string_lossy().to_string();
+        if let Some((_, backends)) = MAP.iter().find(|(c, _)| *c == first) {
+            args.remove(0);
+            return try_run(backends, &args);
+        }
+    }
+    let backends: &[&str] = MAP
+        .iter()
+        .find(|(c, _)| *c == "*")
+        .map(|(_, b)| *b)
+        .unwrap_or(&[]);
+    if backends.is_empty() {
+        eprintln!("usage: module-deps <command> [args]");
+        return ExitCode::from(2);
+    }
+    try_run(backends, &args)
 }
