@@ -1,6 +1,6 @@
 ---
 name: sigmaos-module-deps-maintenance
-description: Maintain SigmaOS-module-deps (system): module deps component
+description: "Maintain SigmaOS-module-deps (system): module deps component"
 ---
 
 # SigmaOS-module-deps Maintenance & Parity Skill
