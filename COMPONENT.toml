@@ -3,7 +3,7 @@ name = "SigmaOS-module-deps"
 tier = 2
 stability = "beta"
 language = "rust"
-description = "module deps component"
+description = "module-deps — depmod `modules.dep`/`modules.order`/`modules.builtin`"
 upstream = []
 
 [contract]

@@ -4,7 +4,7 @@
 
 ## 1. Current Working Status
 
-- **Description:** module deps component
+- **Description:** module-deps — depmod `modules.dep`/`modules.order`/`modules.builtin`
 - **Working State:** **Implemented & Tested**
 - **Component Metadata:** Name `SigmaOS-module-deps` · Version `0.1.0` · Kind `kernel_subsystem` · Category `Kernel`
 - **Declared Maturity:** `Implemented` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No
