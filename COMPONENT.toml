@@ -7,7 +7,7 @@ description = "module-deps — depmod `modules.dep`/`modules.order`/`modules.bui
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["sigmaos-module-deps"]
 depends_on = []
 
 [maturity]
