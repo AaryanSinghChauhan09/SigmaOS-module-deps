@@ -4,7 +4,7 @@ module deps component
 
 ## Component contract
 
-- **Provides:** component
+- **Provides:** `sigmaos-module-deps`
 - **Maturity:** Implemented
 - **Language:** rust
 
