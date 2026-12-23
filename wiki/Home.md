@@ -4,7 +4,7 @@ module deps component
 
 ## Overview
 
-`SigmaOS-module-deps` — module-deps — depmod `modules.dep`/`modules.order`/`modules.builtin`. It follows the fleet-wide
+`SigmaOS-module-deps` — Depmod `modules.dep`/`modules.order`/`modules.builtin`. It follows the fleet-wide
 engineering principles: single responsibility, fail-fast errors, secure
 defaults, AAA-tested code, and SigmaOS identity only.
 

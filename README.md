@@ -1,6 +1,6 @@
 # SigmaOS-module-deps
 
-- **Description:** module-deps — depmod `modules.dep`/`modules.order`/`modules.builtin`
+- **Description:** Depmod `modules.dep`/`modules.order`/`modules.builtin`
 - **Language:** rust · **Maturity:** Implemented
 - **Implementation:** Rust crate — 3 source file(s), ~913 non-empty LOC
 - **Tests:** `tests/` present

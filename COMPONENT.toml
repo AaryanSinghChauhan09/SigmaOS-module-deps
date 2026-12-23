@@ -3,7 +3,7 @@ name = "SigmaOS-module-deps"
 tier = 2
 stability = "beta"
 language = "rust"
-description = "module-deps — depmod `modules.dep`/`modules.order`/`modules.builtin`"
+description = "Depmod `modules.dep`/`modules.order`/`modules.builtin`"
 license = "GPL-3.0-or-later"
 upstream = []
 

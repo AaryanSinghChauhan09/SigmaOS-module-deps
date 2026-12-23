@@ -3,7 +3,7 @@ name = "SigmaOS-module-deps"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "module-deps — depmod `modules.dep`/`modules.order`/`modules.builtin`"
+description = "Depmod `modules.dep`/`modules.order`/`modules.builtin`"
 
 [lib]
 name = "module_deps"
