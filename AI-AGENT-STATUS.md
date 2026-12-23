@@ -7,11 +7,11 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 ## Current working status
 
 - **Component:** SigmaOS-module-deps
-- **Description:** module-deps — depmod `modules.dep`/`modules.order`/`modules.builtin`
+- **Description:** Depmod `modules.dep`/`modules.order`/`modules.builtin`
 - **Implementation:** Rust — 4 source file(s), ~923 LOC + 1 shell script(s), ~78 LOC
 - **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 3
-- **Last commit:** fix: define root before repo_of so check resolves deps under set -u (2026-12-22)
+- **Last commit:** docs: strip name-prefix from component description (2026-12-23)
 - **Working tree:** clean
 
 ## Connection status
